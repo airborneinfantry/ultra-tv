@@ -114,8 +114,32 @@ class OnboardingViewModel @Inject constructor(
     private val movieDao: MovieDao,
     private val seriesDao: SeriesDao,
     private val sync: com.ultratv.tv.nativeapp.data.sync.SyncCoordinator,
+    private val devSeed: com.ultratv.tv.nativeapp.data.seed.DevSeed,
     bus: SyncStatusBus,
 ) : ViewModel() {
+
+    /**
+     * Graine de développement : la source Xtream figée au build est créée AVANT toute décision d'affichage.
+     * `false` tant que la graine n'a pas fini : ni l'assistant ni l'application ne s'affichent (pas de
+     * clignotement). Sans graine (build « release », ou pas de valeurs dans local.properties), la valeur
+     * reste `true` et le comportement est exactement celui d'avant.
+     *
+     * Ajoutée au fork par Larkin.
+     * © 2026 Larkin — larkin.connect@protonmail.com — https://www.linkedin.com/in/larkin-delivers-ai-value/
+     */
+    private val seeded = MutableStateFlow(true)
+
+    init {
+        if (devSeed.configured) {
+            seeded.value = false
+            viewModelScope.launch {
+                // En cas d'échec (base pleine, source en double…), l'assistant doit s'afficher quand même :
+                // on relâche la porte dans tous les cas.
+                try { devSeed.seedIfNeeded() } catch (t: Throwable) { /* l'assistant reprend la main */ }
+                seeded.value = true
+            }
+        }
+    }
 
     /** Vrai dès que l'assistant a été affiché : il ne disparaît pas quand la 1re source est ajoutée. */
     private val started = MutableStateFlow(false)
@@ -125,8 +149,14 @@ class OnboardingViewModel @Inject constructor(
      * `null` tant que DataStore et Room n'ont pas répondu : ni l'assistant ni l'application ne
      * sont alors affichés (pas de clignotement, pas d'accueil composé derrière l'assistant).
      */
-    val show: StateFlow<Boolean?> = combine(prefs.flow.markStartup("prefs"), provider.observeProviders().markStartup("providers"), started) { p, ps, st ->
-        shouldShowOnboarding(p.hasSeenOnboarding, ps.size, st)
+    val show: StateFlow<Boolean?> = combine(
+        prefs.flow.markStartup("prefs"),
+        provider.observeProviders().markStartup("providers"),
+        started,
+        seeded,
+    ) { p, ps, st, sd ->
+        // Graine de développement en cours : on attend (écran de chargement) au lieu d'afficher l'assistant.
+        if (!sd) null else shouldShowOnboarding(p.hasSeenOnboarding, ps.size, st)
     }.markStartup("onboarding.show")
         .catchWithFallback("onboarding.show", false)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)

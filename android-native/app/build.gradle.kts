@@ -67,6 +67,38 @@ val ultraWorkerUrl = resolveBuildConfigValue(
 // Édition : « standard » (app publique) ou « pro » (variante revendeur : -PULTRA_EDITION=pro).
 val ultraEdition = resolveBuildConfigValue("ULTRA_EDITION", "standard")
 
+// ───────────── Graine de développement (source Xtream figée au build) ─────────────
+//
+// L'application sait créer sa source Xtream toute seule au premier lancement, sans formulaire ni saisie : les
+// valeurs sont figées au build et lues par DevSeed (data/seed/DevSeed.kt).
+//
+// Résolution, dans l'ordre : local.properties (xtream.dev.*), propriété Gradle (-Pxtream.dev.*), variable
+// d'environnement (XTREAM_DEV_*). Une valeur VIDE = aucune graine : le comportement de l'application est alors
+// exactement celui d'avant (l'assistant de premier lancement s'affiche).
+//
+// ⚠ Ces valeurs deviennent des CONSTANTES compilées : le mot de passe est extractible de l'APK par quiconque le
+// possède. C'est accepté et voulu pour ce build de test ; c'est pourquoi le type « release » ne les renseigne
+// JAMAIS (elles restent vides) — un APK publié ne peut donc pas embarquer les identifiants d'un contributeur.
+//
+// Ajoutée au fork par Larkin — le code d'origine du projet (MIT) n'est pas modifié.
+// © 2026 Larkin — larkin.connect@protonmail.com — https://www.linkedin.com/in/larkin-delivers-ai-value/
+fun devSeedValue(key: String, env: String): String =
+    localProps.getProperty(key)?.takeIf { it.isNotBlank() }
+        ?: (project.findProperty(key) as String?)?.takeIf { it.isNotBlank() }
+        ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+        ?: ""
+
+/** Chaîne Java sûre pour un buildConfigField (antislashs et guillemets échappés). */
+fun devSeedLiteral(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+// Valeurs de la graine, résolues une seule fois. Reprises telles quelles par le type de build « debug » ;
+// le type « release » garde les champs BuildConfig VIDES (voir defaultConfig).
+val xtreamDevServer = devSeedLiteral(devSeedValue("xtream.dev.server", "XTREAM_DEV_SERVER"))
+val xtreamDevUsername = devSeedLiteral(devSeedValue("xtream.dev.username", "XTREAM_DEV_USERNAME"))
+val xtreamDevPassword = devSeedLiteral(devSeedValue("xtream.dev.password", "XTREAM_DEV_PASSWORD"))
+val xtreamDevName = devSeedLiteral(devSeedValue("xtream.dev.name", "XTREAM_DEV_NAME"))
+
 android {
     namespace = "com.ultratv.tv.nativeapp"
     // 37.1 : exigé par Media3 1.11 et Compose 1.13 (BOM 2026.11, version mineure d'API 37.1). targetSdk inchangé : même
@@ -99,6 +131,16 @@ android {
         // Étiquette de publication (« v1.3.73-rc2 ») posée par le workflow de publication (GITHUB_REF_NAME) : distingue une
         // pré-version de la version stable du même numéro pour la mise à jour intégrée (canal Stable / Pré-version). Vide en local.
         buildConfigField("String", "RELEASE_TAG", "\"${System.getenv("GITHUB_REF_NAME")?.takeIf { it.matches(Regex("v[0-9][0-9A-Za-z.-]*")) } ?: ""}\"")
+
+        // Graine de développement : valeurs Xtream figées au build (voir devSeedValue() plus haut et DevSeed.kt).
+        // VIDES par défaut ; seul le type « debug » les renseigne. Le type « release » les garde donc vides :
+        // un APK publié n'embarque jamais les identifiants d'un contributeur.
+        // Ajoutée au fork par Larkin.
+        // © 2026 Larkin — larkin.connect@protonmail.com — https://www.linkedin.com/in/larkin-delivers-ai-value/
+        buildConfigField("String", "XTREAM_DEV_SERVER", "\"\"")
+        buildConfigField("String", "XTREAM_DEV_USERNAME", "\"\"")
+        buildConfigField("String", "XTREAM_DEV_PASSWORD", "\"\"")
+        buildConfigField("String", "XTREAM_DEV_NAME", "\"\"")
     }
 
     // Release signing — reads ULTRA_KEYSTORE / ULTRA_KEYSTORE_PASSWORD /
@@ -143,6 +185,15 @@ android {
             applicationIdSuffix = ".debug"
             isMinifyEnabled = false
             if (sharedKeystore != null) signingConfig = signingConfigs.getByName("shared")
+            // Graine de développement : source Xtream créée automatiquement au premier lancement.
+            // VIDE = pas de graine (comportement normal). Constantes compilées : le mot de passe est
+            // extractible de l'APK — ce build est un build de test, à ne pas publier.
+            // Ajoutée au fork par Larkin.
+            // © 2026 Larkin — larkin.connect@protonmail.com — https://www.linkedin.com/in/larkin-delivers-ai-value/
+            buildConfigField("String", "XTREAM_DEV_SERVER", xtreamDevServer)
+            buildConfigField("String", "XTREAM_DEV_USERNAME", xtreamDevUsername)
+            buildConfigField("String", "XTREAM_DEV_PASSWORD", xtreamDevPassword)
+            buildConfigField("String", "XTREAM_DEV_NAME", xtreamDevName)
         }
         release {
             // R8 full-mode: shrinks resources + obfuscates code. ~18 MB → ~8 MB.
@@ -158,6 +209,22 @@ android {
             // (debug) key as the starting point.
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".debug"
+
+            // Graine de developpement dans le type « release » - AJOUT AU FORK PAR LARKIN.
+            //
+            // Ce fork est un build PERSONNEL : la graine doit survivre au R8 pour que
+            // l application cree la source toute seule au premier lancement.
+            //
+            // Consequence assumee : le mot de passe est une constante compilee dans cet
+            // APK. Toute personne qui le possède peut l extraire. Un APK publie par le
+            // projet NE doit PAS porter ces valeurs.
+            //
+            // (c) 2026 Larkin - larkin.connect@protonmail.com
+            // https://www.linkedin.com/in/larkin-delivers-ai-value/
+            buildConfigField("String", "XTREAM_DEV_SERVER", xtreamDevServer)
+            buildConfigField("String", "XTREAM_DEV_USERNAME", xtreamDevUsername)
+            buildConfigField("String", "XTREAM_DEV_PASSWORD", xtreamDevPassword)
+            buildConfigField("String", "XTREAM_DEV_NAME", xtreamDevName)
         }
     }
 
